@@ -1,14 +1,16 @@
 import type {
   AttachmentView,
   ChannelMessageMark,
+  ChannelView,
   MessageView,
 } from "@eta/client-contracts";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
+import { useHost } from "../../services/host";
 import { replyBlockGap } from "./message";
-import { SocialFace } from "./social-face";
+import { accountName, senderName, SocialFace } from "./social-face";
 
 /**
  * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
@@ -31,20 +33,30 @@ export function channelMarkOf(
 /**
  * The host writes the text as a quoted header line (platform, channel, sender, a note that it is
  * external), an empty line, then the sender's words. The header is the host's, the body is not:
- * they are drawn apart. A text without that header gets a header from `data.channel`, which names a
- * sender once when the platform gave nothing but the id.
+ * they are drawn apart. A text without that header gets a header from `data.channel`. The sender's id
+ * is not drawn: the header's closing ` (id …)`, or the id that stands as the name when the platform
+ * gave nothing else, is cut from its end, and only there, so the body is left as written.
  */
 function partsOf(text: string, mark: ChannelMessageMark) {
   const end = text.indexOf("\n\n");
-  return text.startsWith("> ") && end !== -1
-    ? { source: text.slice(2, end), body: text.slice(end + 2) }
-    : {
-        source:
-          mark.senderName === mark.senderId
-            ? `${mark.platform} · ${mark.senderId}`
-            : `${mark.platform} · ${mark.senderName} (id ${mark.senderId})`,
-        body: text,
-      };
+  if (text.startsWith("> ") && end !== -1)
+    return {
+      source: withoutId(text.slice(2, end), mark),
+      body: text.slice(end + 2),
+    };
+  return {
+    source:
+      mark.senderName === mark.senderId
+        ? mark.platform
+        : `${mark.platform} · ${mark.senderName}`,
+    body: text,
+  };
+}
+
+function withoutId(source: string, mark: ChannelMessageMark): string {
+  for (const tail of [` (id ${mark.senderId})`, ` · from ${mark.senderId}`])
+    if (source.endsWith(tail)) return source.slice(0, -tail.length);
+  return source;
 }
 
 /**
@@ -52,7 +64,9 @@ function partsOf(text: string, mark: ChannelMessageMark) {
  * reply is: the sender's picture (their platform's logo when there is none) and name, then the
  * source line, muted and strong, behind a rule so it does not read as a system notice, then the
  * sender's words as they were written, line breaks kept, and their files. Only the source line
- * has the rule and its indent.
+ * has the rule and its indent. The name is the one the social-accounts list shows: the user's own name
+ * for the sender, else the platform's, else the one in the message, else the platform and "account".
+ * The id is not shown, and a name that is the id (what WeChat gives) is not taken as a name.
  */
 export function ChannelMessage(props: {
   item: MessageView;
@@ -60,7 +74,22 @@ export function ChannelMessage(props: {
   phone: boolean;
 }) {
   const c = colors();
+  const host = useHost();
   const parts = () => partsOf(props.item.text, props.mark);
+  const name = () => {
+    const { channelId, platform, senderId } = props.mark;
+    const written = props.mark.senderName;
+    return senderName(
+      host,
+      channelId,
+      platform,
+      senderId,
+      written === "" || written === senderId ? undefined : written,
+      host.list<ChannelView>("channels").find((item) => item.id === channelId)
+        ?.senderNames[senderId],
+      accountName(platform),
+    );
+  };
   /** The pictures and files the sender sent with the text, kept in `data.attachments`. */
   const files = () =>
     Array.isArray(props.item.data.attachments)
@@ -96,7 +125,7 @@ export function ChannelMessage(props: {
             size={avatar.sm}
           />
           <Label variant="small" weight={weight.strong}>
-            {props.mark.senderName}
+            {name()}
           </Label>
         </View>
         <View
