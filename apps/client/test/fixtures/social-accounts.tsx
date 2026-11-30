@@ -39,6 +39,7 @@ const channel = (
   language: "en",
   allowedSenders,
   senderNames: names,
+  unreachableSenders: [],
   mirror: false,
   guilds: false,
   enabled: true,
